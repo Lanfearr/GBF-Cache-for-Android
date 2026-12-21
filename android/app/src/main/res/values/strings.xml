@@ -108,11 +108,14 @@
     <string name="metric_hits_label">缓存命中</string>
     <string name="metric_requests_label">请求统计</string>
     <string name="metric_reuse_label">H2 复用</string>
+    <string name="metric_remote_downloads_label">远程下载缓存</string>
     <string name="metric_ram_format">%1$d 条 · %2$.2f MB</string>
     <string name="metric_hits_format">RAM %1$d · 磁盘 %2$d</string>
     <string name="metric_requests_format">静态 %1$d · API %2$d</string>
     <string name="metric_reuse_format">%1$d 次 · %2$.1f%%</string>
+    <string name="metric_remote_downloads_format">%1$d 次</string>
     <string name="metric_value_placeholder">--</string>
+    <string name="notification_metrics_format">上行 %1$s/s · 下行 %2$s/s · 本地缓存命中 %3$d · 远程下载缓存 %4$d</string>
     <string name="section_logs_title">核心运行日志</string>
     <string name="logs_clear">清空</string>
     <string name="logs_copy">复制</string>

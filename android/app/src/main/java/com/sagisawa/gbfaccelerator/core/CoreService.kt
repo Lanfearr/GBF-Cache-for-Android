@@ -16,6 +16,9 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.github.kr328.clash.core.Clash
 import com.github.kr328.clash.core.model.ProxySort
+import com.github.kr328.clash.core.util.trafficDownload
+import com.github.kr328.clash.core.util.trafficUpload
+import com.sagisawa.gbfaccelerator.R
 import com.sagisawa.gbfaccelerator.patch.BrowserCatalog
 import com.sagisawa.gbfaccelerator.proxy.MihomoConfigBuilder
 import com.sagisawa.gbfaccelerator.proxy.ProxyRuntime
@@ -108,7 +111,14 @@ class CoreService : VpnService() {
     private var isTunStarting = false
     private var isTunStarted = false
     private var failoverJob: Job? = null
+    private var notificationTickerJob: Job? = null
     private val reloadMutex = Mutex()
+
+    @Volatile
+    private var uploadSpeedText = "0 Bytes"
+
+    @Volatile
+    private var downloadSpeedText = "0 Bytes"
 
     private val stateListener: (CoreManager.State) -> Unit = { state ->
         updateNotification(state)
@@ -381,6 +391,34 @@ class CoreService : VpnService() {
         }
         ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgsType)
         isForeground = true
+        startNotificationTicker()
+    }
+
+    private fun startNotificationTicker() {
+        if (notificationTickerJob?.isActive == true) return
+        notificationTickerJob = scope.launch {
+            while (isActive) {
+                refreshNotificationSpeeds()
+                updateNotification(CoreManager.currentState)
+                delay(1_000)
+            }
+        }
+    }
+
+    private fun refreshNotificationSpeeds() {
+        if (!isTunStarted) {
+            uploadSpeedText = "0 Bytes"
+            downloadSpeedText = "0 Bytes"
+            return
+        }
+        val traffic = runCatching { Clash.queryTrafficNow() }.getOrNull()
+        if (traffic == null) {
+            uploadSpeedText = "0 Bytes"
+            downloadSpeedText = "0 Bytes"
+            return
+        }
+        uploadSpeedText = runCatching { traffic.trafficUpload() }.getOrDefault("0 Bytes")
+        downloadSpeedText = runCatching { traffic.trafficDownload() }.getOrDefault("0 Bytes")
     }
 
     private fun updateNotification(state: CoreManager.State) {
@@ -394,7 +432,14 @@ class CoreService : VpnService() {
         val contentText = when (state) {
             CoreManager.State.RUNNING -> {
                 if (isTunStarted) {
-                    "VPN active | Proxy 127.0.0.1:8124 (PID ${CoreManager.currentMetrics.pid})"
+                    val metrics = CoreManager.currentMetrics
+                    getString(
+                        R.string.notification_metrics_format,
+                        uploadSpeedText,
+                        downloadSpeedText,
+                        metrics.totalHits,
+                        metrics.cacheMisses
+                    )
                 } else {
                     "Starting VPN | Proxy 127.0.0.1:8124 (PID ${CoreManager.currentMetrics.pid})"
                 }
@@ -418,9 +463,11 @@ class CoreService : VpnService() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("GBF Cache Service")
             .setContentText(contentText)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(contentText))
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentIntent(pendingIntent)
             .setOngoing(state == CoreManager.State.RUNNING || state == CoreManager.State.STARTING)
+            .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()
     }

@@ -41,6 +41,7 @@ class MainActivity : BaseActivity() {
     private lateinit var tvMetricHits: TextView
     private lateinit var tvMetricRequests: TextView
     private lateinit var tvMetricReuse: TextView
+    private lateinit var tvMetricRemoteDownloads: TextView
 
     private lateinit var tvBrowserSummary: TextView
     private lateinit var tvCacheSummary: TextView
@@ -118,6 +119,7 @@ class MainActivity : BaseActivity() {
         tvMetricHits = findViewById(R.id.tv_metric_hits)
         tvMetricRequests = findViewById(R.id.tv_metric_requests)
         tvMetricReuse = findViewById(R.id.tv_metric_reuse)
+        tvMetricRemoteDownloads = findViewById(R.id.tv_metric_remote_downloads)
 
         tvBrowserSummary = findViewById(R.id.tv_browser_summary)
         tvCacheSummary = findViewById(R.id.tv_cache_summary)
@@ -328,6 +330,10 @@ class MainActivity : BaseActivity() {
             R.string.metric_reuse_format,
             metrics.reusedConnections,
             metrics.reuseRatePercent
+        )
+        tvMetricRemoteDownloads.text = getString(
+            R.string.metric_remote_downloads_format,
+            metrics.cacheMisses
         )
     }
 

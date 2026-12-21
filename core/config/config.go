@@ -14,7 +14,7 @@ import (
 )
 
 
-const AppVersion = "dev-2.0.0"
+const AppVersion = "dev-2.0.1"
 
 type Config struct {
 	ListenHost           string  `json:"listen_host"`

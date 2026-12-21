@@ -6,7 +6,7 @@ import java.net.URL
 
 object SubscriptionFetcher {
 
-    private const val USER_AGENT = "ClashMetaForAndroid/2.11.37 GBF-Cache/dev-2.0.0"
+    private const val USER_AGENT = "ClashMetaForAndroid/2.11.37 GBF-Cache/dev-2.0.1"
     private const val TIMEOUT_MS = 20000
 
     fun fetch(url: String): FetchedSubscription {

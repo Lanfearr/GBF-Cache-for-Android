@@ -13,14 +13,25 @@ import android.os.Build
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import com.github.kr328.clash.core.Clash
+import com.github.kr328.clash.core.model.ProxySort
 import com.sagisawa.gbfaccelerator.patch.BrowserCatalog
+import com.sagisawa.gbfaccelerator.proxy.MihomoConfigBuilder
+import com.sagisawa.gbfaccelerator.proxy.ProxyRuntime
+import com.sagisawa.gbfaccelerator.proxy.ProxySettings
+import com.sagisawa.gbfaccelerator.proxy.SubscriptionStore
 import com.sagisawa.gbfaccelerator.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import java.io.File
 import java.net.InetSocketAddress
@@ -34,6 +45,7 @@ class CoreService : VpnService() {
 
         const val ACTION_START = "com.sagisawa.gbfaccelerator.ACTION_START"
         const val ACTION_STOP = "com.sagisawa.gbfaccelerator.ACTION_STOP"
+        const val ACTION_RELOAD_PROXY = "com.sagisawa.gbfaccelerator.ACTION_RELOAD_PROXY"
 
         private const val TUN_GATEWAY = "172.19.0.1"
         private const val TUN_SUBNET_PREFIX = 30
@@ -70,6 +82,24 @@ class CoreService : VpnService() {
                 context.stopService(Intent(context, CoreService::class.java))
             }
         }
+
+        fun reloadProxy(context: Context) {
+            if (CoreManager.currentState != CoreManager.State.RUNNING) return
+            val intent = Intent(context, CoreService::class.java).apply {
+                action = ACTION_RELOAD_PROXY
+            }
+            try {
+                ContextCompat.startForegroundService(context, intent)
+            } catch (e: Throwable) {
+                Log.w(TAG, "Foreground reload proxy intent failed: ${e.message}")
+                try {
+                    context.startService(intent)
+                } catch (fallbackError: Throwable) {
+                    Log.w(TAG, "Reload proxy intent failed: ${fallbackError.message}")
+                    CoreManager.logSystem("[-] 重载上游代理失败: ${fallbackError.message}")
+                }
+            }
+        }
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -77,6 +107,8 @@ class CoreService : VpnService() {
     private var isForeground = false
     private var isTunStarting = false
     private var isTunStarted = false
+    private var failoverJob: Job? = null
+    private val reloadMutex = Mutex()
 
     private val stateListener: (CoreManager.State) -> Unit = { state ->
         updateNotification(state)
@@ -112,6 +144,14 @@ class CoreService : VpnService() {
             return START_NOT_STICKY
         }
 
+        if (action == ACTION_RELOAD_PROXY) {
+            startAsForeground(CoreManager.currentState)
+            if (CoreManager.currentState == CoreManager.State.RUNNING) {
+                reloadProxyConfig()
+            }
+            return START_STICKY
+        }
+
         startAsForeground(CoreManager.currentState)
 
         if (CoreManager.currentState == CoreManager.State.STOPPED || CoreManager.currentState == CoreManager.State.CRASHED) {
@@ -127,17 +167,34 @@ class CoreService : VpnService() {
         if (isTunStarted || isTunStarting) return
         isTunStarting = true
         VpnController.update(VpnController.State.STARTING)
-
         scope.launch {
+            reloadMutex.withLock {
+                startTunInternal()
+            }
+        }
+    }
+
+    private suspend fun startTunInternal() {
             try {
                 val profileDir = File(filesDir, "mihomo")
                 if (!profileDir.isDirectory && !profileDir.mkdirs()) {
                     throw IllegalStateException("Cannot create mihomo profile directory: ${profileDir.absolutePath}")
                 }
                 val configFile = File(profileDir, "config.yaml")
-                assets.open("gbf-cache.yaml").use { input ->
-                    configFile.outputStream().use { output -> input.copyTo(output) }
+                val baseConfig = assets.open("gbf-cache.yaml").bufferedReader(Charsets.UTF_8).use {
+                    it.readText()
                 }
+                val activeSubscription = SubscriptionStore.getActive(this@CoreService)
+                val proxyActive = ProxySettings.isEnabled(this@CoreService) &&
+                    activeSubscription != null &&
+                    activeSubscription.nodes.isNotEmpty()
+                val configText = MihomoConfigBuilder.build(
+                    baseConfig = baseConfig,
+                    nodes = activeSubscription?.nodes ?: emptyList(),
+                    proxyActive = proxyActive,
+                    routeAllTraffic = proxyActive && ProxySettings.isAllTrafficMode(this@CoreService)
+                )
+                configFile.writeText(configText, Charsets.UTF_8)
 
                 CoreManager.logSystem("[*] Loading mihomo configuration from ${profileDir.absolutePath}...")
                 Clash.reset()
@@ -146,6 +203,28 @@ class CoreService : VpnService() {
                     Clash.load(profileDir).await()
                 }
                 CoreManager.logSystem("[+] mihomo configuration loaded")
+
+                ProxyRuntime.setListenAddress(null)
+                if (proxyActive) {
+                    val listenAddress = Clash.startHttp("127.0.0.1:${MihomoConfigBuilder.LOCAL_MIXED_PORT}")
+                        ?: Clash.startHttp("127.0.0.1:0")
+                        ?: throw IllegalStateException("无法启动本地订阅代理监听端口")
+                    ProxyRuntime.setListenAddress(listenAddress)
+                    CoreManager.logSystem("[+] subscription proxy listener: $listenAddress")
+                }
+
+                CoreManager.applyRuntimeConfigSync(ProxySettings.runtimeConfigPatch(this@CoreService))
+                if (proxyActive) {
+                    val manualNode = ProxySettings.getManualNode(this@CoreService)
+                    if (!manualNode.isNullOrBlank()) {
+                        val selected = runCatching {
+                            Clash.patchSelector(MihomoConfigBuilder.GROUP_UPSTREAM, manualNode)
+                        }.getOrDefault(false)
+                        if (!selected) {
+                            ProxySettings.clearManualNode(this@CoreService)
+                        }
+                    }
+                }
 
                 if (CoreManager.currentState != CoreManager.State.RUNNING) {
                     throw IllegalStateException("GBF core is not running")
@@ -194,19 +273,21 @@ class CoreService : VpnService() {
                 isTunStarting = false
                 VpnController.update(VpnController.State.RUNNING)
                 CoreManager.logSystem("[+] VPN TUN started (selected browsers only)")
+                startFailoverMonitor(proxyActive)
                 updateNotification(CoreManager.currentState)
             } catch (e: Throwable) {
                 Log.e(TAG, "Failed to start VPN", e)
                 isTunStarting = false
                 isTunStarted = false
                 runCatching { Clash.stopTun() }
+                runCatching { Clash.stopHttp() }
+                ProxyRuntime.setListenAddress(null)
                 val reason = e.message ?: e.javaClass.simpleName
                 VpnController.update(VpnController.State.ERROR, reason)
                 CoreManager.logSystem("[-] VPN 启动失败: $reason")
                 CoreManager.stopCore()
                 stopSelf()
             }
-        }
     }
 
     private fun queryUid(
@@ -222,7 +303,11 @@ class CoreService : VpnService() {
 
     private fun stopTun() {
         CoreManager.logSystem("[*] Stopping VPN TUN...")
+        failoverJob?.cancel()
+        failoverJob = null
         runCatching { Clash.stopTun() }
+        runCatching { Clash.stopHttp() }
+        ProxyRuntime.setListenAddress(null)
         runCatching { Clash.reset() }
         runCatching { Clash.clearOverride(Clash.OverrideSlot.Session) }
         isTunStarted = false
@@ -231,6 +316,60 @@ class CoreService : VpnService() {
             VpnController.update(VpnController.State.STOPPED)
         }
         CoreManager.logSystem("[+] VPN TUN stopped")
+    }
+
+    private fun reloadProxyConfig() {
+        scope.launch {
+            reloadMutex.withLock {
+                try {
+                    CoreManager.logSystem("[*] Reloading upstream proxy configuration...")
+                    stopTun()
+                    if (CoreManager.currentState == CoreManager.State.RUNNING &&
+                        !isTunStarted && !isTunStarting
+                    ) {
+                        isTunStarting = true
+                        VpnController.update(VpnController.State.STARTING)
+                        startTunInternal()
+                    }
+                } catch (e: Throwable) {
+                    Log.e(TAG, "Failed to reload proxy configuration", e)
+                    CoreManager.logSystem("[-] 重载上游代理失败: ${e.message}")
+                }
+            }
+        }
+    }
+
+    private fun startFailoverMonitor(enabled: Boolean) {
+        failoverJob?.cancel()
+        failoverJob = null
+        if (!enabled) return
+        failoverJob = scope.launch {
+            while (isActive) {
+                delay(15_000)
+                val manual = ProxySettings.getManualNode(this@CoreService) ?: continue
+                try {
+                    Clash.healthCheck(MihomoConfigBuilder.GROUP_UPSTREAM).await()
+                    val group = Clash.queryGroup(
+                        MihomoConfigBuilder.GROUP_UPSTREAM,
+                        ProxySort.Default
+                    )
+                    if (group.now == manual) {
+                        val proxy = group.proxies.firstOrNull { it.name == manual }
+                        if (proxy != null && proxy.delay <= 0) {
+                            val switched = Clash.patchSelector(
+                                MihomoConfigBuilder.GROUP_UPSTREAM,
+                                MihomoConfigBuilder.GROUP_AUTO
+                            )
+                            if (switched) {
+                                ProxySettings.clearManualNode(this@CoreService)
+                                CoreManager.logSystem("[*] 手动节点不可用，已切换回自动选择: $manual")
+                            }
+                        }
+                    }
+                } catch (_: Throwable) {
+                }
+            }
+        }
     }
 
     private fun startAsForeground(state: CoreManager.State) {

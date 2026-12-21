@@ -4,6 +4,9 @@ object Versioning {
 
     fun isNewer(remote: String, current: String): Boolean = compare(remote, current) > 0
 
+    fun isDevBuild(value: String): Boolean =
+        value.trim().startsWith("dev-", ignoreCase = true)
+
     fun stripPrefix(value: String): String {
         val trimmed = value.trim()
         return if (trimmed.startsWith("v", ignoreCase = true)) trimmed.substring(1) else trimmed
@@ -25,13 +28,22 @@ object Versioning {
 
     private fun parse(value: String): ParsedVersion {
         var cleaned = stripPrefix(value)
+        val isDev = cleaned.startsWith("dev-", ignoreCase = true)
+        if (isDev) {
+            cleaned = cleaned.substring(4)
+        }
         val buildIndex = cleaned.indexOf('+')
         if (buildIndex >= 0) {
             cleaned = cleaned.substring(0, buildIndex)
         }
         val preReleaseIndex = cleaned.indexOf('-')
         val core = if (preReleaseIndex >= 0) cleaned.substring(0, preReleaseIndex) else cleaned
-        val preRelease = if (preReleaseIndex >= 0) cleaned.substring(preReleaseIndex + 1).lowercase() else ""
+        val suffix = if (preReleaseIndex >= 0) cleaned.substring(preReleaseIndex + 1).lowercase() else ""
+        val preRelease = when {
+            isDev && suffix.isNotEmpty() -> "dev.$suffix"
+            isDev -> "dev"
+            else -> suffix
+        }
         val numbers = core.split('.').map { part ->
             part.takeWhile { it.isDigit() }.toIntOrNull() ?: 0
         }

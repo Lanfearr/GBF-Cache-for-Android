@@ -188,6 +188,8 @@ implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
 implementation("androidx.core:core-ktx:1.13.1")
 implementation("androidx.activity:activity-ktx:1.9.3")
 implementation("androidx.annotation:annotation:1.8.0")
+implementation("androidx.work:work-runtime-ktx:2.9.1")
+implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 ```
 
 保留：
@@ -245,7 +247,7 @@ android/app/build/outputs/apk/debug/app-debug.apk
 建议重命名：
 
 ```powershell
-Copy-Item "app\build\outputs\apk\debug\app-debug.apk" "..\dist\GBF-Cache-1.2.0.apk" -Force
+Copy-Item "app\build\outputs\apk\debug\app-debug.apk" "..\dist\GBF-Cache-dev-2.0.0.apk" -Force
 ```
 
 ## 8. 校验 APK

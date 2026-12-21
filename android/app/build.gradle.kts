@@ -10,8 +10,8 @@ android {
         applicationId = "com.sagisawa.gbfaccelerator"
         minSdk = 26
         targetSdk = 35
-        versionCode = 120
-        versionName = "1.2.0"
+        versionCode = 200
+        versionName = "dev-2.0.0"
     }
 
     buildTypes {
@@ -59,6 +59,9 @@ dependencies {
     implementation(files("libs/cmfa-common-release.aar"))
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.1")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+    testImplementation("org.json:json:20240303")
     testImplementation("junit:junit:4.13.2")
 }
 

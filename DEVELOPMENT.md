@@ -1,4 +1,4 @@
-﻿# 开发文档
+# 开发文档
 
 本文记录单 App 版 GBF Cache 的架构、关键实现决策、代码结构和测试计划。
 
@@ -8,7 +8,7 @@
 
 - 一个 APK 同时提供 VPN 分流、mihomo 规则引擎、GBF 缓存核心和 UI。
 - 只接管选中的浏览器流量，其他 App 直连。
-- 不使用远程上游代理。
+- 支持可选订阅代理（默认关闭，关闭时所有回源直连）。
 - 自动发现可处理 `https` 的已安装浏览器；首次运行默认全选，支持多选。
 - 不需要 Root 或 FlClash。
 
@@ -332,7 +332,19 @@ Clash.load(File(filesDir, "mihomo")).await()
 
 `CertificateActivity` 在 `onResume()` 刷新状态；`BrowserScopeActivity` 仅提供 CA 提示入口，具体安装与导出集中在证书页。
 
-## 6. 配置说明
+## 6. 订阅代理
+
+- 订阅存储：`SubscriptionStore` 保存到应用私有目录 `files/proxy/subscriptions.json`，支持多订阅但同一时刻仅一个 `activeId`。
+- 订阅导入：`SubscriptionParser` 识别 Clash YAML（含 `proxy-providers` 拉取）与 Base64/v2ray 分享链接；`V2RayLinkParser` 支持 `vmess`、`vless`、`trojan`、`ss`（SIP002）、`hysteria2`、`tuic`。Clash YAML 节点原样透传给 mihomo。
+- 订阅元数据：`SubscriptionFetcher` 解析 `subscription-userinfo`（上传/下载/总量/到期）与 `profile-update-interval`（小时，换算为分钟）。
+- 自动更新：`GbfApplication` 调度 `SubscriptionUpdateWorker`（WorkManager 最小 15 分钟周期），每次仅检查并更新当前启用订阅；用户可在订阅行设置 0/15/30/60/180/360/720/1440 分钟间隔。
+- 配置生成：`MihomoConfigBuilder` 在启用代理且当前订阅有节点时，把基础 `gbf-cache.yaml` 与订阅节点、`GBF-Upstream-Auto`（`url-test`）、`GBF-Upstream`（`select`）组合。规则首条为 `SRC-IP-CIDR,127.0.0.1/32,GBF-Upstream,no-resolve`，让 gbf-core 经本地 HTTP 代理端口发起的回源连接进入订阅组，避免回环。仅 GBF 模式保持 `MATCH,DIRECT`；全流量模式改为 `MATCH,GBF-Upstream`（仍只影响 VPN allowlist 内浏览器）。
+- 本地监听：CMFA core 不会自动按配置端口监听，`CoreService` 在加载配置后调用 `Clash.startHttp("127.0.0.1:17890")`（失败则回退随机端口），把实际地址写入 `ProxyRuntime`，再通过 Go core 控制接口 `/api/config/apply` 设置 `upstream_proxy`。
+- 节点行为：默认 `GBF-Upstream` 指向 `GBF-Upstream-Auto`；手动选择通过 `Clash.patchSelector` 应用并保存；订阅更新/切换时清除手动选择；`CoreService` 后台监控在手动节点健康检查失败时切回自动组。
+- 缓存隔离：订阅与节点流量由 mihomo 直接出站，不经过 gbf-core，因此不会进入 GBF 静态缓存；gbf-core 仅缓存 GBF 域名静态资源。
+- 日志脱敏：订阅导入/更新错误消息在写入日志或界面之前会把 URL 与分享链接替换为占位符。
+
+## 7. 配置说明
 
 核心配置见 [gbf-cache.yaml](android/app/src/main/assets/gbf-cache.yaml)。
 
@@ -359,20 +371,20 @@ granbluefantasy.jp
 
 动态 API `game.granbluefantasy.jp` 会进入 GBF core，但 core 内部不缓存动态 API。
 
-## 7. 防回环设计
+## 8. 防回环设计
 
-### 7.1 主方案
+### 8.1 主方案
 
 - `addAllowedApplication` 只列浏览器。
 - 不列 App 自身。
 - GBF core 子进程与 App 同 UID，因此绕过 VPN。
 - mihomo 到 `127.0.0.1:8124` 的 socket 通过 `protect` 保护。
 
-### 7.2 备用
+### 8.2 备用
 
 如果没有选中任何浏览器，不允许开启 VPN，而不是退回全局模式。这样可以避免用户误操作导致所有流量进入 TUN。
 
-### 7.3 失败处理
+### 8.3 失败处理
 
 如果发现回环：
 
@@ -381,9 +393,9 @@ granbluefantasy.jp
 3. 检查 GBF core 是否以子进程方式运行（同 UID）。
 4. 最后手段：把 GBF core 合并进 mihomo Go 运行时，由 `protect` 保护回源 socket。
 
-## 8. 构建与测试
+## 9. 构建与测试
 
-### 8.1 CMFA AAR
+### 9.1 CMFA AAR
 
 ```powershell
 cd third_party/cmfa-aar
@@ -399,20 +411,20 @@ third_party/cmfa-aar/common/build/outputs/aar/common-release.aar
 
 复制到 `android/app/libs/`。
 
-### 8.2 APK
+### 9.2 APK
 
 ```powershell
 cd android
 ..\gradle-9.7.1\bin\gradle.bat :app:assembleDebug -x buildGoCore
 ```
 
-### 8.3 单元测试
+### 9.3 单元测试
 
 ```powershell
 ..\gradle-9.7.1\bin\gradle.bat :app:testDebugUnitTest -x buildGoCore
 ```
 
-### 8.4 校验
+### 9.4 校验
 
 ```powershell
 $bt = "$env:LOCALAPPDATA\Android\Sdk\build-tools\35.0.0"
@@ -420,43 +432,43 @@ $bt = "$env:LOCALAPPDATA\Android\Sdk\build-tools\35.0.0"
 & "$bt\aapt2.exe" dump badging app\build\outputs\apk\debug\app-debug.apk
 ```
 
-## 9. 测试计划
+## 10. 测试计划
 
-### 9.1 启动与权限
+### 10.1 启动与权限
 
 1. 首次启动，`VpnService.prepare()` 弹出授权。
 2. 授权后状态从 `STARTING` 变为 `RUNNING`。
 3. 通知显示“VPN 已连接”。
 4. 关闭 VPN 后状态回到 `STOPPED`，Go Core 停止。
 
-### 9.2 分流
+### 10.2 分流
 
 1. 安装至少两个浏览器，勾选其中一个，确认 allowlist 只包含该包名。
 2. 勾选两个浏览器，确认两者流量都进入 VPN，未勾选 App 不受影响。
 3. App 自身控制面 `127.0.0.1:8125` 可访问。
 4. GBF core 回源不经过 TUN。
 
-### 9.3 缓存
+### 10.3 缓存
 
 1. 首次打开 GBF，素材从 CDN 下载并写入磁盘。
 2. 第二次打开，静态素材命中本地缓存。
 3. 动态 API 不写入缓存。
 4. 清空缓存后重新下载。
 
-### 9.4 CA
+### 10.4 CA
 
 1. 启动核心后 `filesDir/certs/ca.crt` 存在。
 2. “安装 CA 证书”打开系统安装界面。
 3. “导出 CA 证书”在 Download 目录生成文件。
 4. 目标浏览器信任该 CA 后，HTTPS 素材可正常 MITM 缓存。
 
-### 9.5 异常
+### 10.5 异常
 
 1. 核心启动失败时 UI 显示 `ERROR` 和错误信息。
 2. VPN 被系统或其他 App 撤销时回到 `STOPPED`。
 3. 重复点击启动/停止不会产生多个服务实例。
 
-## 10. 已知风险
+## 11. 已知风险
 
 - 未在 arm64 真机验证；当前环境只有 x86_64 模拟器。
 - 各浏览器 WebView 是否信任用户 CA 未逐一验证；不信任时 HTTPS 缓存会失败。
@@ -464,7 +476,7 @@ $bt = "$env:LOCALAPPDATA\Android\Sdk\build-tools\35.0.0"
 - `common` AAR 会注入 `com.sagisawa.gbfaccelerator.permission.RECEIVE_BROADCASTS`，当前无害。
 - 浏览器发现依赖系统 `https` Intent 解析；未声明标准浏览 Intent 的 App 可能不会出现在列表中。
 
-## 11. SkyLeap 不支持
+## 12. SkyLeap 不支持
 
 当前单 App 版不支持 SkyLeap（`com.dena.skyleap`）。
 

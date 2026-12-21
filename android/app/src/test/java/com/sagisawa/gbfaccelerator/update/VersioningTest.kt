@@ -34,4 +34,13 @@ class VersioningTest {
         assertFalse(Versioning.isNewer("1.2.0+build2", "1.2.0+build1"))
         assertTrue(Versioning.isNewer("1.2.1+build1", "1.2.0+build9"))
     }
+
+    @Test
+    fun devBuilds_areDetectedAndOrderedBeforeStable() {
+        assertTrue(Versioning.isDevBuild("dev-2.0.0"))
+        assertFalse(Versioning.isDevBuild("2.0.0"))
+        assertTrue(Versioning.isNewer("dev-2.0.0", "1.2.0"))
+        assertFalse(Versioning.isNewer("dev-2.0.0", "2.0.0"))
+        assertTrue(Versioning.isNewer("2.0.0", "dev-2.0.0"))
+    }
 }

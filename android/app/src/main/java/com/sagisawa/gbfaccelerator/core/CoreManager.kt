@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import com.sagisawa.gbfaccelerator.proxy.ProxySettings
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.File
@@ -175,6 +176,7 @@ object CoreManager {
 
             val ramEnabled = AppPreferences.isRamCacheEnabled(context)
             val prefetchEnabled = AppPreferences.isPrefetchEnabled(context)
+            val upstreamProxy = ProxySettings.resolveUpstreamProxy(context)
 
             // Ensure config.json reflects persisted user preferences
             try {
@@ -190,11 +192,14 @@ object CoreManager {
                 }
                 json.put("enable_ram_cache", ramEnabled)
                 json.put("enable_prefetch", prefetchEnabled)
-                json.put("upstream_proxy", "")
+                json.put("upstream_proxy", upstreamProxy)
                 json.put("backup_upstream_proxy", "")
                 json.put("enable_upstream_failover", false)
                 configPath.writeText(json.toString(2))
-                appendLog("[*] Android upstream: direct (mihomo VPN handles routing)")
+                appendLog(
+                    if (upstreamProxy.isEmpty()) "[*] Android upstream: direct"
+                    else "[*] Android upstream: $upstreamProxy (mihomo subscription proxy)"
+                )
             } catch (e: Throwable) {
                 Log.w(TAG, "Failed to initialize/sync config.json: ${e.message}")
             }
@@ -207,7 +212,7 @@ object CoreManager {
                     appendLog("[+] Existing Go Core instance detected and healthy!")
                     applyRuntimeConfig(
                         mapOf(
-                            "upstream_proxy" to "",
+                            "upstream_proxy" to upstreamProxy,
                             "backup_upstream_proxy" to "",
                             "enable_upstream_failover" to false
                         )
@@ -440,6 +445,40 @@ object CoreManager {
         } catch (e: Throwable) {
             Log.w(TAG, "queryStatusDirect exception: ${e.message}")
             null
+        }
+    }
+
+    fun applyRuntimeConfigSync(patch: Map<String, Any>): Boolean {
+        return try {
+            val url = URL("http://127.0.0.1:$CONTROL_PORT/api/config/apply")
+            val conn = url.openConnection() as HttpURLConnection
+            conn.connectTimeout = 1500
+            conn.readTimeout = 1500
+            conn.requestMethod = "POST"
+            conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json")
+            conn.setRequestProperty("Origin", "http://127.0.0.1:$CONTROL_PORT")
+            val json = JSONObject(patch)
+            conn.outputStream.use { os ->
+                os.write(json.toString().toByteArray(Charsets.UTF_8))
+            }
+            val code = conn.responseCode
+            val body = if (code in 200..299) {
+                conn.inputStream.bufferedReader().use { it.readText() }
+            } else {
+                conn.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
+            }
+            conn.disconnect()
+            val success = code in 200..299
+            if (success) {
+                appendLog("[+] Core runtime config applied: $patch")
+            } else {
+                appendLog("[-] Core runtime config failed ($code): $body")
+            }
+            success
+        } catch (e: Throwable) {
+            Log.w(TAG, "applyRuntimeConfigSync exception: ${e.message}")
+            false
         }
     }
 

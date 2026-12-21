@@ -96,6 +96,11 @@ class AboutActivity : BasePageActivity() {
     }
 
     private fun checkForUpdates(force: Boolean) {
+        if (Versioning.isDevBuild(currentVersionName)) {
+            tvUpdateStatus.setText(R.string.about_update_dev)
+            findViewById<android.view.View>(R.id.btn_check_update).isEnabled = false
+            return
+        }
         if (checkJob?.isActive == true) return
         tvUpdateStatus.setText(R.string.about_update_checking)
         checkJob = lifecycleScope.launch {

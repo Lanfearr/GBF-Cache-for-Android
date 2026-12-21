@@ -24,6 +24,8 @@ import com.sagisawa.gbfaccelerator.core.CoreManager
 import com.sagisawa.gbfaccelerator.core.CoreService
 import com.sagisawa.gbfaccelerator.core.VpnController
 import com.sagisawa.gbfaccelerator.patch.BrowserCatalog
+import com.sagisawa.gbfaccelerator.proxy.ProxySettings
+import com.sagisawa.gbfaccelerator.proxy.SubscriptionStore
 
 class MainActivity : BaseActivity() {
 
@@ -42,6 +44,8 @@ class MainActivity : BaseActivity() {
 
     private lateinit var tvBrowserSummary: TextView
     private lateinit var tvCacheSummary: TextView
+    private lateinit var tvProxySummary: TextView
+    private lateinit var tvProxyCurrent: TextView
 
     private val vpnPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -54,7 +58,10 @@ class MainActivity : BaseActivity() {
     }
 
     private val stateListener: (CoreManager.State) -> Unit = { state ->
-        runOnUiThread { updateStateUi(state) }
+        runOnUiThread {
+            updateStateUi(state)
+            updateProxyCard()
+        }
     }
 
     private val vpnListener: (VpnController.State, String?) -> Unit = { _, _ ->
@@ -87,6 +94,7 @@ class MainActivity : BaseActivity() {
         super.onResume()
         updateBrowserSummary()
         updateCacheSummary()
+        updateProxyCard()
         updateStateUi(CoreManager.currentState)
         updateVpnUi()
         updateMetricsUi(CoreManager.currentMetrics)
@@ -113,8 +121,13 @@ class MainActivity : BaseActivity() {
 
         tvBrowserSummary = findViewById(R.id.tv_browser_summary)
         tvCacheSummary = findViewById(R.id.tv_cache_summary)
+        tvProxySummary = findViewById(R.id.tv_proxy_summary)
+        tvProxyCurrent = findViewById(R.id.tv_proxy_current)
 
         cardCore.setOnClickListener { toggleCore() }
+        findViewById<View>(R.id.card_proxy).setOnClickListener {
+            startActivity(Intent(this, ProxySettingsActivity::class.java))
+        }
         findViewById<View>(R.id.card_browser).setOnClickListener {
             startActivity(Intent(this, BrowserScopeActivity::class.java))
         }
@@ -183,6 +196,34 @@ class MainActivity : BaseActivity() {
             selectedCount,
             browsers.size
         )
+    }
+
+    private fun updateProxyCard() {
+        val active = SubscriptionStore.getActive(this)
+        val enabled = ProxySettings.isEnabled(this) && active != null && active.nodes.isNotEmpty()
+        if (!enabled || active == null) {
+            tvProxySummary.setText(R.string.proxy_card_disabled)
+            tvProxyCurrent.visibility = View.GONE
+            return
+        }
+        tvProxySummary.setText(
+            if (ProxySettings.isAllTrafficMode(this)) {
+                R.string.proxy_card_enabled_all
+            } else {
+                R.string.proxy_card_enabled_gbf
+            }
+        )
+        val manual = ProxySettings.getManualNode(this)
+        val nodeText = if (manual != null) {
+            getString(R.string.proxy_node_manual_current_format, manual)
+        } else {
+            getString(R.string.proxy_node_auto_label)
+        }
+        tvProxyCurrent.text = getString(
+            R.string.proxy_card_subscription_format,
+            active.name
+        ) + " · " + nodeText
+        tvProxyCurrent.visibility = View.VISIBLE
     }
 
     private fun updateCacheSummary() {

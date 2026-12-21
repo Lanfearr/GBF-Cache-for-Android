@@ -2,6 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
@@ -77,6 +78,11 @@
             android:name="com.sagisawa.gbfaccelerator.ui.CertificateActivity"
             android:exported="false"
             android:label="@string/title_certificate" />
+
+        <activity
+            android:name="com.sagisawa.gbfaccelerator.ui.ProxySettingsActivity"
+            android:exported="false"
+            android:label="@string/title_upstream_proxy" />
 
         <activity
             android:name="com.sagisawa.gbfaccelerator.ui.SettingsActivity"
